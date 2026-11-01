@@ -1,12 +1,12 @@
 import { HAPStatus, Perms, type API, type Characteristic, type Logging, type PlatformAccessory } from 'homebridge';
-import { HTWebService, type HTLightStateResponse } from '../webservice.js';
+import type { HTDeviceApi, HTLightStateResponse } from '../ht/index.js';
 
 export class HTLightAccessory {
   private log: Logging;
   private displayName: string;
   private onCharacteristic: Characteristic;
 
-  constructor(accessory: PlatformAccessory, log: Logging, api: API, webservice: HTWebService) {
+  constructor(accessory: PlatformAccessory, log: Logging, api: API, webservice: HTDeviceApi) {
     this.log = log;
     this.displayName = accessory.displayName;
 

@@ -1,6 +1,6 @@
 import { Mutex } from 'async-mutex';
 import { Characteristic, HAPStatus, type API, type Logging, type PlatformAccessory } from 'homebridge';
-import { HTWebService, type HTFanStateResponse } from '../webservice.js';
+import type { HTDeviceApi, HTFanStateResponse } from '../ht/index.js';
 
 const mutex = new Mutex();
 
@@ -8,7 +8,7 @@ export class HTFanAccessory {
   private log: Logging;
   private deviceId: string;
   private displayName: string;
-  private webservice: HTWebService;
+  private webservice: HTDeviceApi;
   private Characteristic: typeof Characteristic;
 
   private activeCharacteristic: Characteristic;
@@ -18,7 +18,7 @@ export class HTFanAccessory {
 
   private loading = false;
 
-  constructor(accessory: PlatformAccessory, log: Logging, api: API, webservice: HTWebService) {
+  constructor(accessory: PlatformAccessory, log: Logging, api: API, webservice: HTDeviceApi) {
     this.log = log;
     this.deviceId = accessory.context.device.id;
     this.displayName = accessory.displayName;

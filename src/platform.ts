@@ -6,7 +6,7 @@ import {
 import { HTFanAccessory } from './accessories/fan.js';
 import { HTLightAccessory } from './accessories/light.js';
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js';
-import { HTWebService, type HTDevice } from './webservice.js';
+import { HTWebService, type HTDevice } from './ht/index.js';
 
 const HTDeviceTypeToCateogory = {
   'heating': Categories.AIR_HEATER,
@@ -57,6 +57,8 @@ export class HTHomeServicePlugin implements DynamicPlatformPlugin {
     this.log.debug('Create HT Web Service');
     this.webservice = new HTWebService(username, password, log);
 
+    this.api.on('shutdown', () => this.webservice?.close());
+
     this.log.debug('Finished initializing platform:', this.config.name);
 
     // When this event is fired it means Homebridge has restored all cached accessories from disk.
@@ -65,7 +67,9 @@ export class HTHomeServicePlugin implements DynamicPlatformPlugin {
     // to start discovery of new accessories.
     this.api.on('didFinishLaunching', () => {
       log.debug('Execute didFinishLaunching callback');
-      this.discoverDevices();
+      void this.discoverDevices().catch(() => {
+        this.log.warn('Device discovery did not complete; accessories may be unavailable');
+      });
     });
   }
 
