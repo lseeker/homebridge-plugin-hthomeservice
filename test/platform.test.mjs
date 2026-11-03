@@ -80,9 +80,8 @@ test("discovery excludes aircon/heating even when NORMAL and queries only five s
     "multi_switch",
     "wallsocket",
   ]);
-  assert.equal(
+  assert.ok(
     f.registered.find((a) => a.context.device.deviceType === "gas").getService(hap.Service.Switch),
-    undefined,
   );
   assert.equal(f.reads.filter((query) => query.includeStatus === true).length, 5);
   assert.equal(

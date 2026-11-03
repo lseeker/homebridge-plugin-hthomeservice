@@ -94,7 +94,7 @@ test("socket reports load and batch switch preserves all-lights-out polarity", a
   assert.deepEqual(batch.writes[0].commands, [{ command: "power", value: "off" }]);
 });
 
-test("gas is read-only and missing detector status never reports a safe value", async () => {
+test("gas detectors stay read-only and missing detector status never reports a safe value", async () => {
   const f = fixture(HTGasAccessory, "gas", { power: "on", gas: "undetected", fire: "detected" });
   const leak = f.characteristic(Service.LeakSensor, C.LeakDetected);
   assert.equal(await leak.handleGetRequest(), C.LeakDetected.LEAK_NOT_DETECTED);
@@ -103,11 +103,64 @@ test("gas is read-only and missing detector status never reports a safe value", 
     C.SmokeDetected.SMOKE_DETECTED,
   );
   assert.equal(leak.props.perms.includes("pw"), false);
-  assert.equal(f.accessory.getService(Service.Switch), undefined);
+  assert.ok(f.accessory.getService(Service.Switch));
   f.current.statusList = [{ command: "power", value: "on" }];
   f.store.invalidate("gas");
   await assert.rejects(leak.handleGetRequest());
   assert.equal(f.writes.length, 0);
+});
+
+test("gas valve reports state, closes remotely and reflects manual reopening without sending open commands", async () => {
+  const f = fixture(HTGasAccessory, "gas", { power: "on", gas: "undetected", fire: "undetected" });
+  const valve = f.characteristic(Service.Switch, C.On);
+  assert.match(f.accessory.getService(Service.Switch).getCharacteristic(C.Name).value, /닫기 전용/);
+  assert.equal(await valve.handleGetRequest(), true);
+  await valve.handleSetRequest(true);
+  await new Promise(setImmediate);
+  assert.equal(valve.value, true);
+  assert.equal(f.writes.length, 0);
+  await valve.handleSetRequest(false);
+  await new Promise(setImmediate);
+  assert.equal(valve.value, false);
+  assert.deepEqual(f.writes, [
+    { type: "gas", id: "test", commands: [{ command: "power", value: "off" }] },
+  ]);
+  assert.equal(await valve.handleGetRequest(), false);
+  await valve.handleSetRequest(true);
+  await new Promise(setImmediate);
+  assert.equal(f.writes.length, 1);
+  assert.equal(valve.value, false);
+  f.current.statusList.find((status) => status.command === "power").value = "on";
+  await valve.handleSetRequest(true);
+  await new Promise(setImmediate);
+  assert.equal(valve.value, true);
+  assert.equal(f.writes.length, 1);
+  f.current.statusList = f.current.statusList.filter((status) => status.command !== "power");
+  f.store.invalidate("gas");
+  await assert.rejects(valve.handleGetRequest());
+  assert.equal(
+    await f.characteristic(Service.LeakSensor, C.LeakDetected).handleGetRequest(),
+    C.LeakDetected.LEAK_NOT_DETECTED,
+  );
+});
+
+test("gas valve rejects closing when the device is unavailable and reports a failed command", async () => {
+  const f = fixture(
+    HTGasAccessory,
+    "gas",
+    { power: "on", gas: "undetected", fire: "undetected" },
+    "UNKNOWN",
+  );
+  const valve = f.characteristic(Service.Switch, C.On);
+  await assert.rejects(valve.handleSetRequest(false));
+  assert.equal(f.writes.length, 0);
+  f.current.state = "NORMAL";
+  f.store.invalidate("gas");
+  f.store.write = async () => {
+    throw new Error("control failed");
+  };
+  await assert.rejects(valve.handleSetRequest(false));
+  assert.equal(await valve.handleGetRequest(), true);
 });
 
 test("restoring existing services and repeated refreshes never duplicate HomeKit services", async () => {
@@ -123,4 +176,19 @@ test("restoring existing services and repeated refreshes never duplicate HomeKit
     await restored.refresh();
     assert.equal(f.accessory.services.length, count);
   }
+});
+
+test("upgrading a sensor-only gas accessory preserves sensors and adds one valve switch", async () => {
+  const f = fixture(HTGasAccessory, "gas", { power: "on", gas: "undetected", fire: "undetected" });
+  f.accessory.removeService(f.accessory.getService(Service.Switch));
+  const gas = f.accessory.getService(Service.LeakSensor);
+  const fire = f.accessory.getService(Service.SmokeSensor);
+  new HTGasAccessory(f.accessory, logger, { hap }, f.store);
+  new HTGasAccessory(f.accessory, logger, { hap }, f.store);
+  assert.equal(f.accessory.getService(Service.LeakSensor), gas);
+  assert.equal(f.accessory.getService(Service.SmokeSensor), fire);
+  assert.equal(
+    f.accessory.services.filter((service) => service.UUID === Service.Switch.UUID).length,
+    1,
+  );
 });
