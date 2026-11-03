@@ -1,10 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": [
-      "DOM",
-      "ES2022"
-    ],
+    "lib": ["DOM", "ES2022"],
     "rootDir": "src",
     "module": "nodenext",
     "moduleResolution": "nodenext",
@@ -14,9 +11,9 @@
     "sourceMap": true,
     "allowSyntheticDefaultImports": true,
     "esModuleInterop": true,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    "types": ["node"],
+    "inlineSources": true
   },
-  "include": [
-    "src"
-  ]
+  "include": ["src"]
 }

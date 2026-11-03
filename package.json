@@ -1,23 +1,29 @@
 {
   "name": "@yylee/homebridge-hthomeservice",
   "displayName": "Hyundai HT Home Service",
-  "type": "module",
   "version": "0.2.8",
   "description": "Homebridge plugin using Hyundai HT HomeService web interface",
-  "author": "Yunyoung LEE <progcom@gmail.com>",
-  "license": "Apache-2.0",
-  "homepage": "https://github.com/lseeker/homebridge-hthomeservice#readme",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/lseeker/homebridge-hthomeservice.git"
-  },
-  "bugs": {
-    "url": "https://github.com//lseeker/homebridge-hthomeservice/issues"
-  },
   "keywords": [
     "homebridge-plugin",
     "supports-hap"
   ],
+  "homepage": "https://github.com/lseeker/homebridge-hthomeservice#readme",
+  "bugs": {
+    "url": "https://github.com//lseeker/homebridge-hthomeservice/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "Yunyoung LEE <progcom@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lseeker/homebridge-hthomeservice.git"
+  },
+  "files": [
+    "dist",
+    "config.schema.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "type": "module",
   "main": "dist/index.js",
   "exports": {
     ".": {
@@ -26,35 +32,30 @@
     },
     "./package.json": "./package.json"
   },
-  "engines": {
-    "node": "^22.13.0 || ^24.0.0 || ^26.0.0",
-    "homebridge": "^1.8.5 || ^2.0.0"
-  },
   "scripts": {
     "test": "npm run build && node --test test/*.test.mjs",
-    "build": "rimraf ./dist && tsc",
-    "lint": "eslint . --max-warnings=0",
+    "build": "npm run clean && tsc",
+    "lint": "oxlint . --deny-warnings && npm run format:check",
     "prepublishOnly": "npm run check:release && npm run lint && npm test",
     "watch": "npm run build && npm link && nodemon",
-    "check:release": "node scripts/check-release.mjs"
+    "check:release": "node scripts/check-release.mjs",
+    "clean": "node -e \"require('node:fs').rmSync('./dist', { recursive: true, force: true, maxRetries: 3 })\"",
+    "format": "oxfmt --write .",
+    "format:check": "oxfmt --check ."
   },
   "dependencies": {
     "@yylee/hthomeservice": "0.1.0"
   },
   "devDependencies": {
-    "@eslint/js": "^9.36.0",
     "@types/node": "^22.20.5",
-    "eslint": "^9.36.0",
     "homebridge": "^2.5.0",
     "nodemon": "^3.1.10",
-    "rimraf": "^6.0.1",
-    "typescript": "^5.9.2",
-    "typescript-eslint": "^8.44.0"
+    "oxfmt": "0.75.0",
+    "oxlint": "^1.90.0",
+    "typescript": "^7.0.2"
   },
-  "files": [
-    "dist",
-    "config.schema.json",
-    "README.md",
-    "LICENSE"
-  ]
+  "engines": {
+    "homebridge": "^1.8.5 || ^2.0.0",
+    "node": "^22.13.0 || ^24.0.0 || ^26.0.0"
+  }
 }

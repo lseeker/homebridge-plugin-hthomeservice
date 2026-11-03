@@ -1,7 +1,22 @@
-import { HAPStatus, type API, type Characteristic, type CharacteristicValue, type Logging, type PlatformAccessory, type Service } from 'homebridge';
-import { HTDeviceStore, type HTDevice, type HTStatus, type HTWritableDeviceType } from '@yylee/hthomeservice';
+import {
+  HAPStatus,
+  type API,
+  type Characteristic,
+  type CharacteristicValue,
+  type Logging,
+  type PlatformAccessory,
+  type Service,
+} from "homebridge";
+import {
+  HTDeviceStore,
+  type HTDevice,
+  type HTStatus,
+  type HTWritableDeviceType,
+} from "@yylee/hthomeservice";
 
-export interface HTDeviceContext { device: HTDevice }
+export interface HTDeviceContext {
+  device: HTDevice;
+}
 type Getter = (device: HTDevice) => CharacteristicValue;
 type Setter = (value: CharacteristicValue) => Promise<HTDevice>;
 
@@ -15,12 +30,25 @@ export abstract class HTAccessory {
     protected readonly store: HTDeviceStore,
   ) {}
 
-  protected service(type: { new(name?: string, subtype?: string): Service; UUID: string }, name = this.accessory.displayName, subtype?: string): Service {
-    return this.accessory.services.find((service) => service.UUID === type.UUID && (subtype === undefined || service.subtype === subtype))
-      ?? this.accessory.addService(new type(name, subtype));
+  protected service(
+    type: { new (name?: string, subtype?: string): Service; UUID: string },
+    name = this.accessory.displayName,
+    subtype?: string,
+  ): Service {
+    return (
+      this.accessory.services.find(
+        (service) =>
+          service.UUID === type.UUID && (subtype === undefined || service.subtype === subtype),
+      ) ?? this.accessory.addService(new type(name, subtype))
+    );
   }
 
-  protected bind(service: Service, type: { new(): Characteristic; UUID: string }, getter: Getter, setter?: Setter) {
+  protected bind(
+    service: Service,
+    type: { new (): Characteristic; UUID: string },
+    getter: Getter,
+    setter?: Setter,
+  ) {
     const characteristic = service.getCharacteristic(type);
     this.getters.set(characteristic, getter);
     characteristic.onGet(async () => {
@@ -37,7 +65,11 @@ export abstract class HTAccessory {
         try {
           this.sync(await setter(value));
         } catch (error) {
-          this.log.warn('%s: control failed: %s', this.accessory.displayName, error instanceof Error ? error.message : 'unknown error');
+          this.log.warn(
+            "%s: control failed: %s",
+            this.accessory.displayName,
+            error instanceof Error ? error.message : "unknown error",
+          );
           this.store.invalidate(this.device.deviceType);
           throw this.failure();
         }
@@ -53,18 +85,24 @@ export abstract class HTAccessory {
     return this.store.read(this.device.deviceType, this.device.id);
   }
   protected write(commands: readonly HTStatus[]) {
-    return this.store.write(this.device.deviceType as HTWritableDeviceType, this.device.id, commands);
+    return this.store.write(
+      this.device.deviceType as HTWritableDeviceType,
+      this.device.id,
+      commands,
+    );
   }
 
   protected power(on: boolean) {
-    return this.write([{ command: 'power', value: on ? 'on' : 'off' }]);
+    return this.write([{ command: "power", value: on ? "on" : "off" }]);
   }
   protected fault(service: Service) {
     const C = this.api.hap.Characteristic;
     if (!service.testCharacteristic(C.StatusFault)) {
       service.addOptionalCharacteristic(C.StatusFault);
     }
-    this.bind(service, C.StatusFault, (device) => device.state === 'NORMAL' ? C.StatusFault.NO_FAULT : C.StatusFault.GENERAL_FAULT);
+    this.bind(service, C.StatusFault, (device) =>
+      device.state === "NORMAL" ? C.StatusFault.NO_FAULT : C.StatusFault.GENERAL_FAULT,
+    );
   }
 
   private failure() {

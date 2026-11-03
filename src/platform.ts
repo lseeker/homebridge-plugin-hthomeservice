@@ -1,26 +1,38 @@
 import {
-  Categories, type API, type Characteristic, type DynamicPlatformPlugin,
-  type Logging, type PlatformAccessory, type PlatformConfig, type Service,
-} from 'homebridge';
-import { HTAccessory, type HTDeviceContext } from './accessories/base.js';
-import { HTFanAccessory } from './accessories/fan.js';
-import { HTGasAccessory } from './accessories/gas.js';
-import { HTLightAccessory } from './accessories/light.js';
-import { HTMultiSwitchAccessory } from './accessories/multi-switch.js';
-import { HTWallSocketAccessory } from './accessories/wallsocket.js';
-import { HTDeviceStore, HTWebService, type HTDeviceType } from '@yylee/hthomeservice';
-import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js';
+  Categories,
+  type API,
+  type Characteristic,
+  type DynamicPlatformPlugin,
+  type Logging,
+  type PlatformAccessory,
+  type PlatformConfig,
+  type Service,
+} from "homebridge";
+import { HTAccessory, type HTDeviceContext } from "./accessories/base.js";
+import { HTFanAccessory } from "./accessories/fan.js";
+import { HTGasAccessory } from "./accessories/gas.js";
+import { HTLightAccessory } from "./accessories/light.js";
+import { HTMultiSwitchAccessory } from "./accessories/multi-switch.js";
+import { HTWallSocketAccessory } from "./accessories/wallsocket.js";
+import { HTDeviceStore, HTWebService, type HTDeviceType } from "@yylee/hthomeservice";
+import { PLATFORM_NAME, PLUGIN_NAME } from "./settings.js";
 
 type AccessoryConstructor = new (...args: ConstructorParameters<typeof HTAccessory>) => HTAccessory;
 const handlers: Partial<Record<HTDeviceType, AccessoryConstructor>> = {
-  light: HTLightAccessory, fan: HTFanAccessory,
-  wallsocket: HTWallSocketAccessory, multi_switch: HTMultiSwitchAccessory, gas: HTGasAccessory,
+  light: HTLightAccessory,
+  fan: HTFanAccessory,
+  wallsocket: HTWallSocketAccessory,
+  multi_switch: HTMultiSwitchAccessory,
+  gas: HTGasAccessory,
 };
 const categories: Partial<Record<HTDeviceType, Categories>> = {
-  light: Categories.LIGHTBULB, fan: Categories.AIR_PURIFIER,
-  wallsocket: Categories.OUTLET, multi_switch: Categories.SWITCH, gas: Categories.SENSOR,
+  light: Categories.LIGHTBULB,
+  fan: Categories.AIR_PURIFIER,
+  wallsocket: Categories.OUTLET,
+  multi_switch: Categories.SWITCH,
+  gas: Categories.SENSOR,
 };
-const excludedDeviceTypes = new Set<HTDeviceType>(['aircon', 'heating']);
+const excludedDeviceTypes = new Set<HTDeviceType>(["aircon", "heating"]);
 
 export class HTHomeServicePlugin implements DynamicPlatformPlugin {
   public readonly Service: typeof Service;
@@ -34,22 +46,26 @@ export class HTHomeServicePlugin implements DynamicPlatformPlugin {
   private refreshing = false;
   private stopped = false;
 
-  constructor(public readonly log: Logging, public readonly config: PlatformConfig, public readonly api: API) {
+  constructor(
+    public readonly log: Logging,
+    public readonly config: PlatformConfig,
+    public readonly api: API,
+  ) {
     this.Service = api.hap.Service;
     this.Characteristic = api.hap.Characteristic;
     const { username, password } = config;
     if (!username || !password) {
-      log.warn('Cannot start plugin: username and password are required');
+      log.warn("Cannot start plugin: username and password are required");
       return;
     }
     this.webservice = new HTWebService(username, password, log);
     this.store = new HTDeviceStore(this.webservice);
-    api.on('shutdown', () => {
+    api.on("shutdown", () => {
       this.stopped = true;
       clearInterval(this.timer);
       this.webservice?.close();
     });
-    api.on('didFinishLaunching', () => {
+    api.on("didFinishLaunching", () => {
       void this.start();
     });
   }
@@ -66,7 +82,7 @@ export class HTHomeServicePlugin implements DynamicPlatformPlugin {
       try {
         this.attach(accessory);
       } catch {
-        this.log.warn('Could not restore cached device: %s', accessory.displayName);
+        this.log.warn("Could not restore cached device: %s", accessory.displayName);
       }
     }
   }
@@ -97,7 +113,9 @@ export class HTHomeServicePlugin implements DynamicPlatformPlugin {
     }
     try {
       if (this.excludedAccessories.length) {
-        this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [...this.excludedAccessories]);
+        this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [
+          ...this.excludedAccessories,
+        ]);
         this.excludedAccessories.length = 0;
       }
       const response = await this.webservice.getDevices();
@@ -108,7 +126,11 @@ export class HTHomeServicePlugin implements DynamicPlatformPlugin {
       const updated: PlatformAccessory<HTDeviceContext>[] = [];
       for (const device of response.data.deviceList) {
         if (!handlers[device.deviceType]) {
-          this.log.debug('Unsupported device skipped: %s %s', device.deviceType, device.deviceLocation);
+          this.log.debug(
+            "Unsupported device skipped: %s %s",
+            device.deviceType,
+            device.deviceLocation,
+          );
           continue;
         }
         const uuid = this.api.hap.uuid.generate(`${device.deviceType}-${device.id}`);
@@ -117,7 +139,11 @@ export class HTHomeServicePlugin implements DynamicPlatformPlugin {
           accessory.context.device = device;
           updated.push(accessory);
         } else {
-          accessory = new this.api.platformAccessory<HTDeviceContext>(`${device.deviceLocation} ${device.deviceName}`, uuid, categories[device.deviceType]);
+          accessory = new this.api.platformAccessory<HTDeviceContext>(
+            `${device.deviceLocation} ${device.deviceName}`,
+            uuid,
+            categories[device.deviceType],
+          );
           accessory.context.device = device;
         }
         try {
@@ -127,7 +153,7 @@ export class HTHomeServicePlugin implements DynamicPlatformPlugin {
             added.push(accessory);
           }
         } catch {
-          this.log.warn('Could not initialize device: %s', accessory.displayName);
+          this.log.warn("Could not initialize device: %s", accessory.displayName);
         }
       }
       if (added.length) {
@@ -139,7 +165,10 @@ export class HTHomeServicePlugin implements DynamicPlatformPlugin {
       // A single incomplete list must not delete HomeKit rooms/automations. Retain absent cached devices.
       await this.refresh();
     } catch (error) {
-      this.log.warn('Device discovery failed; will retry: %s', error instanceof Error ? error.message : 'unknown error');
+      this.log.warn(
+        "Device discovery failed; will retry: %s",
+        error instanceof Error ? error.message : "unknown error",
+      );
     }
   }
 
@@ -170,7 +199,8 @@ export class HTHomeServicePlugin implements DynamicPlatformPlugin {
       this.store.invalidate(type);
       const controllers = [...this.cachedAccessories.values()]
         .filter((accessory) => accessory.context.device.deviceType === type)
-        .map((accessory) => this.controllers.get(accessory.UUID)).filter((controller) => controller !== undefined);
+        .map((accessory) => this.controllers.get(accessory.UUID))
+        .filter((controller) => controller !== undefined);
       await Promise.all(controllers.map((controller) => controller.refresh()));
       if (this.stopped) {
         return;

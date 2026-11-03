@@ -1,9 +1,9 @@
 /**
  * This is the name of the platform that users will use to register the plugin in the Homebridge config.json
  */
-export const PLATFORM_NAME = 'HTHomeServicePlugin';
+export const PLATFORM_NAME = "HTHomeServicePlugin";
 
 /**
  * This must match the name of your plugin as defined the package.json `name` property
  */
-export const PLUGIN_NAME = '@yylee/homebridge-hthomeservice';
+export const PLUGIN_NAME = "@yylee/homebridge-hthomeservice";
