@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import * as hap from 'hap-nodejs';
+import { hap } from './hap.mjs';
 import { HTDeviceStore } from '@yylee/hthomeservice';
 import { HTLightAccessory } from '../dist/accessories/light.js';
 import { HTFanAccessory } from '../dist/accessories/fan.js';

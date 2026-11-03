@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
-import * as hap from 'hap-nodejs';
+import { hap } from './hap.mjs';
 import { HTHomeServicePlugin } from '../dist/platform.js';
 import { HTDeviceStore } from '@yylee/hthomeservice';
 
