@@ -1,173 +1,44 @@
-import { Mutex } from 'async-mutex';
-import { Characteristic, HAPStatus, type API, type Logging, type PlatformAccessory } from 'homebridge';
-import type { HTDeviceApi, HTFanStateResponse } from '../ht/index.js';
+import { statusOn, statusValue, type HTDevice } from '@yylee/hthomeservice';
+import { HTAccessory } from './base.js';
 
-const mutex = new Mutex();
-
-export class HTFanAccessory {
-  private log: Logging;
-  private deviceId: string;
-  private displayName: string;
-  private webservice: HTDeviceApi;
-  private Characteristic: typeof Characteristic;
-
-  private activeCharacteristic: Characteristic;
-  private currentStateCharacteristic: Characteristic;
-  private targetStateCharacteristic: Characteristic;
-  private rotationSpeedCharacteristic: Characteristic;
-
-  private loading = false;
-
-  constructor(accessory: PlatformAccessory, log: Logging, api: API, webservice: HTDeviceApi) {
-    this.log = log;
-    this.deviceId = accessory.context.device.id;
-    this.displayName = accessory.displayName;
-    this.webservice = webservice;
-
-    const { Service, Characteristic } = api.hap;
-
-    this.Characteristic = Characteristic;
-
-    const airPurifierService = accessory.getService(Service.AirPurifier) ??
-      accessory.addService(Service.AirPurifier, accessory.displayName);
-    this.activeCharacteristic = airPurifierService.getCharacteristic(Characteristic.Active)
-      .updateValue(Characteristic.Active.INACTIVE);
-    this.currentStateCharacteristic = airPurifierService.getCharacteristic(Characteristic.CurrentAirPurifierState)
-      .updateValue(Characteristic.CurrentAirPurifierState.INACTIVE);
-    this.targetStateCharacteristic = airPurifierService.getCharacteristic(Characteristic.TargetAirPurifierState)
-      .updateValue(Characteristic.TargetAirPurifierState.MANUAL);
-    this.rotationSpeedCharacteristic = airPurifierService.getCharacteristic(Characteristic.RotationSpeed)
-      .updateValue(0).setProps({
-        validValues: [0, 30, 60, 100],
-      });
-
-    this.activeCharacteristic.onGet(() => {
-      (async () => this.loadValues())();
-      return this.activeCharacteristic.value;
-    }).onSet(async (value) => {
-      this.log.info('Set air purifier active', this.displayName, value);
-      this.targetStateCharacteristic.updateValue(Characteristic.TargetAirPurifierState.MANUAL);
-      try {
-        const response = await webservice.putFanPower(this.deviceId, value === Characteristic.Active.ACTIVE);
-        this.updateValueByResponse(response);
-      } catch (e) {
-        this.log.error('Failed to set air purifier active', e);
-        throw new api.hap.HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+export class HTFanAccessory extends HTAccessory {
+  constructor(...args: ConstructorParameters<typeof HTAccessory>) {
+    super(...args);
+    const { Service, Characteristic: C } = this.api.hap;
+    // Preserve the existing service identity and paired accessory.
+    const service = this.service(Service.AirPurifier);
+    this.bind(service, C.Active, (device) => statusOn(device) ? C.Active.ACTIVE : C.Active.INACTIVE,
+      (value) => this.power(value === C.Active.ACTIVE));
+    this.bind(service, C.CurrentAirPurifierState, (device) => {
+      if (!statusOn(device)) {
+        return C.CurrentAirPurifierState.INACTIVE;
       }
+      return statusValue(device, 'wind') === 'stop' ? C.CurrentAirPurifierState.IDLE : C.CurrentAirPurifierState.PURIFYING_AIR;
     });
-
-    this.currentStateCharacteristic.onGet(() => {
-      (async () => this.loadValues())();
-      return this.currentStateCharacteristic.value;
-    });
-
-    this.targetStateCharacteristic.onGet(() => {
-      return this.targetStateCharacteristic.value;
-    }).onSet(async (value) => {
-      this.log.info('Set air purifier target state', this.displayName, value);
-      if (value === Characteristic.TargetAirPurifierState.AUTO) {
-        // const response = await webservice.putFanWind(this.deviceId, 'auto');
-        // this.updateValueByResponse(response);
-      } else {
-        try {
-          this.targetStateCharacteristic.updateValue(value);
-          await this.setRotationSpeed(this.rotationSpeedCharacteristic.value as number);
-        } catch (e) {
-          this.log.error('Failed to set air purifier target state', e);
-          throw new api.hap.HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE);
-        }
+    this.bind(service, C.TargetAirPurifierState, () => C.TargetAirPurifierState.MANUAL, async () => this.read())
+      .setProps({ validValues: [C.TargetAirPurifierState.MANUAL] });
+    this.bind(service, C.RotationSpeed, (device) => this.speed(device), async (value) => {
+      const speed = Number(value);
+      if (!Number.isFinite(speed) || speed < 0 || speed > 100) {
+        throw new Error('Invalid fan speed');
       }
-    });
-
-    this.rotationSpeedCharacteristic.onGet(() => {
-      (async () => this.loadValues())();
-      return this.rotationSpeedCharacteristic.value;
-    }).onSet(async (value) => {
-      try {
-        this.log.info('Set air purifier rotation speed', this.displayName, value);
-        await this.setRotationSpeed(value as number);
-      } catch (e) {
-        this.log.error('Failed to set air purifier rotation speed', e);
-        throw new api.hap.HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+      if (speed === 0) {
+        return this.power(false);
       }
-    });
+      const wind = speed <= 40 ? 'light' : speed <= 80 ? 'mid' : 'pow';
+      return this.write([{ command: 'wind', value: wind }, { command: 'power', value: 'on' }]);
+    }).setProps({ minValue: 0, maxValue: 100, minStep: 1, validValues: null });
   }
 
-  private async loadValues() {
-    if (this.loading) {
-      return;
+  private speed(device: HTDevice) {
+    if (!statusOn(device)) {
+      return 0;
     }
-    const release = await mutex.acquire();
-    try {
-      if (this.loading) {
-        return;
-      }
-      this.loading = true;
-    } finally {
-      release();
+    const wind = statusValue(device, 'wind');
+    const speed: Record<string, number> = { stop: 0, light: 30, mid: 60, pow: 100 };
+    if (speed[wind] === undefined) {
+      throw new Error('Unsupported fan wind state');
     }
-
-    try {
-      this.log.debug('Get air purifier state', this.displayName);
-      const response = await this.webservice.getFanState(this.deviceId);
-      this.updateValueByResponse(response);
-    } catch (e) {
-      this.log.error('Failed to get air purifier state', e);
-    } finally {
-      this.loading = false;
-    }
-  }
-
-  private async setRotationSpeed(value: number) {
-    let wind: 'light' | 'mid' | 'pow' = 'pow';
-    if (value <= 40) {
-      wind = 'light';
-    } else if (value <= 80) {
-      wind = 'mid';
-    }
-    const response = await this.webservice.putFanWind(this.deviceId, wind);
-    this.updateValueByResponse(response);
-  }
-
-  private updateValueByResponse(response: HTFanStateResponse) {
-    const power = response.data.statusList.find((status) => status.command === 'power')?.value ?? 'off';
-    const wind = response.data.statusList.find((status) => status.command === 'wind')?.value ?? 'stop';
-
-    if (power === 'on') {
-      this.activeCharacteristic.updateValue(this.Characteristic.Active.ACTIVE);
-      if (wind === 'stop') {
-        this.currentStateCharacteristic.updateValue(this.Characteristic.CurrentAirPurifierState.IDLE);
-      } else {
-        this.currentStateCharacteristic.updateValue(this.Characteristic.CurrentAirPurifierState.PURIFYING_AIR);
-      }
-    } else {
-      this.activeCharacteristic.updateValue(this.Characteristic.Active.INACTIVE);
-      this.currentStateCharacteristic.updateValue(this.Characteristic.CurrentAirPurifierState.INACTIVE);
-    }
-
-    switch (wind) {
-    case 'stop':
-      this.rotationSpeedCharacteristic.updateValue(0);
-      if (this.activeCharacteristic.value === this.Characteristic.Active.ACTIVE) {
-        this.targetStateCharacteristic.updateValue(this.Characteristic.TargetAirPurifierState.AUTO);
-      }
-      break;
-    case 'light':
-      this.rotationSpeedCharacteristic.updateValue(30);
-      break;
-    case 'mid':
-      this.rotationSpeedCharacteristic.updateValue(60);
-      break;
-    case 'pow':
-      this.rotationSpeedCharacteristic.updateValue(100);
-      break;
-    }
-
-    this.log.info('Updated air purifier values',
-      this.displayName,
-      this.activeCharacteristic.value,
-      this.currentStateCharacteristic.value,
-      this.targetStateCharacteristic.value,
-      this.rotationSpeedCharacteristic.value);
+    return speed[wind];
   }
 }

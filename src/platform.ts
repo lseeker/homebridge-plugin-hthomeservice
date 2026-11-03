@@ -1,157 +1,180 @@
 import {
-  Categories, HAPStatus,
-  type API, type Characteristic, type DynamicPlatformPlugin,
+  Categories, type API, type Characteristic, type DynamicPlatformPlugin,
   type Logging, type PlatformAccessory, type PlatformConfig, type Service,
 } from 'homebridge';
+import { HTAccessory, type HTDeviceContext } from './accessories/base.js';
 import { HTFanAccessory } from './accessories/fan.js';
+import { HTGasAccessory } from './accessories/gas.js';
 import { HTLightAccessory } from './accessories/light.js';
+import { HTMultiSwitchAccessory } from './accessories/multi-switch.js';
+import { HTWallSocketAccessory } from './accessories/wallsocket.js';
+import { HTDeviceStore, HTWebService, type HTDeviceType } from '@yylee/hthomeservice';
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js';
-import { HTWebService, type HTDevice } from './ht/index.js';
 
-const HTDeviceTypeToCateogory = {
-  'heating': Categories.AIR_HEATER,
-  'light': Categories.LIGHTBULB,
-  'gas': Categories.SWITCH,
-  'aircon': Categories.AIR_CONDITIONER,
-  'wallsocket': Categories.OUTLET,
-  'multi_switch': Categories.SWITCH,
-  'fan': Categories.AIR_PURIFIER, // 전열교환기
-  'elevator': Categories.SWITCH,
-  'eventsender': Categories.SECURITY_SYSTEM,
+type AccessoryConstructor = new (...args: ConstructorParameters<typeof HTAccessory>) => HTAccessory;
+const handlers: Partial<Record<HTDeviceType, AccessoryConstructor>> = {
+  light: HTLightAccessory, fan: HTFanAccessory,
+  wallsocket: HTWallSocketAccessory, multi_switch: HTMultiSwitchAccessory, gas: HTGasAccessory,
 };
+const categories: Partial<Record<HTDeviceType, Categories>> = {
+  light: Categories.LIGHTBULB, fan: Categories.AIR_PURIFIER,
+  wallsocket: Categories.OUTLET, multi_switch: Categories.SWITCH, gas: Categories.SENSOR,
+};
+const excludedDeviceTypes = new Set<HTDeviceType>(['aircon', 'heating']);
 
-const SupportedDeviceTypes = ['light', 'fan'];
-
-interface HTDeviceContext {
-  device: HTDevice
-}
-
-/**
- * HomebridgePlatform
- * This class is the main constructor for your plugin, this is where you should
- * parse the user config and discover/register accessories with Homebridge.
- */
 export class HTHomeServicePlugin implements DynamicPlatformPlugin {
   public readonly Service: typeof Service;
   public readonly Characteristic: typeof Characteristic;
-
-  // this is used to track restored cached accessories
-  public readonly cachedAccessories = new Map<string, PlatformAccessory>();
-
+  public readonly cachedAccessories = new Map<string, PlatformAccessory<HTDeviceContext>>();
+  private readonly controllers = new Map<string, HTAccessory>();
+  private readonly excludedAccessories: PlatformAccessory[] = [];
   private webservice: HTWebService | null = null;
+  private store: HTDeviceStore | null = null;
+  private timer?: ReturnType<typeof setInterval>;
+  private refreshing = false;
+  private stopped = false;
 
-  constructor(
-    public readonly log: Logging,
-    public readonly config: PlatformConfig,
-    public readonly api: API,
-  ) {
+  constructor(public readonly log: Logging, public readonly config: PlatformConfig, public readonly api: API) {
     this.Service = api.hap.Service;
     this.Characteristic = api.hap.Characteristic;
-
     const { username, password } = config;
     if (!username || !password) {
-      this.log.warn('Cannot start plugin, username and password are required in configuration');
+      log.warn('Cannot start plugin: username and password are required');
       return;
     }
-
-    this.log.debug('Create HT Web Service');
     this.webservice = new HTWebService(username, password, log);
-
-    this.api.on('shutdown', () => this.webservice?.close());
-
-    this.log.debug('Finished initializing platform:', this.config.name);
-
-    // When this event is fired it means Homebridge has restored all cached accessories from disk.
-    // Dynamic Platform plugins should only register new accessories after this event was fired,
-    // in order to ensure they weren't added to homebridge already. This event can also be used
-    // to start discovery of new accessories.
-    this.api.on('didFinishLaunching', () => {
-      log.debug('Execute didFinishLaunching callback');
-      void this.discoverDevices().catch(() => {
-        this.log.warn('Device discovery did not complete; accessories may be unavailable');
-      });
+    this.store = new HTDeviceStore(this.webservice);
+    api.on('shutdown', () => {
+      this.stopped = true;
+      clearInterval(this.timer);
+      this.webservice?.close();
+    });
+    api.on('didFinishLaunching', () => {
+      void this.start();
     });
   }
 
-  /**
-   * This function is invoked when homebridge restores cached accessories from disk at startup.
-   * It should be used to set up event handlers for characteristics and update respective values.
-   */
-  configureAccessory(accessory: PlatformAccessory) {
-    this.log.info('Loading accessory from cache:', accessory.displayName);
-
-    // add the restored accessory to the accessories cache, so we can track if it has already been registered
+  configureAccessory(cachedAccessory: PlatformAccessory) {
+    const accessory = cachedAccessory as PlatformAccessory<HTDeviceContext>;
+    if (excludedDeviceTypes.has(accessory.context.device?.deviceType)) {
+      this.excludedAccessories.push(accessory);
+      return;
+    }
     this.cachedAccessories.set(accessory.UUID, accessory);
+    // Restore cached handlers before contacting the server, so startup outages are recoverable.
+    if (accessory.context.device) {
+      try {
+        this.attach(accessory);
+      } catch {
+        this.log.warn('Could not restore cached device: %s', accessory.displayName);
+      }
+    }
+  }
+
+  private attach(accessory: PlatformAccessory<HTDeviceContext>) {
+    const Handler = handlers[accessory.context.device.deviceType];
+    if (Handler && this.store && !this.controllers.has(accessory.UUID)) {
+      this.controllers.set(accessory.UUID, new Handler(accessory, this.log, this.api, this.store));
+    }
+  }
+
+  private async start() {
+    await this.discoverDevices();
+    if (this.stopped) {
+      return;
+    }
+    const configured = Number(this.config.pollInterval ?? 30);
+    const seconds = Number.isFinite(configured) ? Math.max(15, configured) : 30;
+    this.timer = setInterval(() => {
+      void this.tick();
+    }, seconds * 1000);
+    this.timer.unref();
   }
 
   async discoverDevices() {
-    this.log.info('Discover devices...');
-
+    if (!this.webservice || !this.store || this.stopped) {
+      return;
+    }
     try {
-      const response = await this.webservice?.getDevices();
-      this.log.debug('Devices response: ', JSON.stringify(response));
-
-      const newAccessories: PlatformAccessory<HTDeviceContext>[] = [];
-      const updatedAccessories: PlatformAccessory<HTDeviceContext>[] = [];
-
-      response?.data.deviceList.forEach((device) => {
-        if (!SupportedDeviceTypes.includes(device.deviceType)) {
-          this.log.info('Not supported yet:', device.deviceType, device.deviceLocation, device.deviceName);
-          return;
+      if (this.excludedAccessories.length) {
+        this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [...this.excludedAccessories]);
+        this.excludedAccessories.length = 0;
+      }
+      const response = await this.webservice.getDevices();
+      if (this.stopped) {
+        return;
+      }
+      const added: PlatformAccessory<HTDeviceContext>[] = [];
+      const updated: PlatformAccessory<HTDeviceContext>[] = [];
+      for (const device of response.data.deviceList) {
+        if (!handlers[device.deviceType]) {
+          this.log.debug('Unsupported device skipped: %s %s', device.deviceType, device.deviceLocation);
+          continue;
         }
-
         const uuid = this.api.hap.uuid.generate(`${device.deviceType}-${device.id}`);
-
-        const exists = this.cachedAccessories.get(uuid) as PlatformAccessory<HTDeviceContext>;
-        if (exists) {
-          this.log.info('Found cached accessory:', exists.displayName, uuid, exists.category);
-          exists.context.device = device;
-          updatedAccessories.push(exists);
-          this.cachedAccessories.delete(uuid);
-        } else {
-          const displayName = `${device.deviceLocation} ${device.deviceName}`;
-          this.log.info('Adding new accessory:', displayName, uuid, device.deviceType);
-          const accessory = new this.api.platformAccessory<HTDeviceContext>(displayName, uuid, HTDeviceTypeToCateogory[device.deviceType]);
+        let accessory = this.cachedAccessories.get(uuid);
+        if (accessory) {
           accessory.context.device = device;
-          newAccessories.push(accessory);
+          updated.push(accessory);
+        } else {
+          accessory = new this.api.platformAccessory<HTDeviceContext>(`${device.deviceLocation} ${device.deviceName}`, uuid, categories[device.deviceType]);
+          accessory.context.device = device;
         }
-      });
-
-      if (newAccessories.length > 0) {
-        this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, newAccessories);
-      }
-      if (updatedAccessories.length > 0) {
-        this.api.updatePlatformAccessories(updatedAccessories);
-      }
-      if (this.cachedAccessories.size > 0) {
-        const removedAccessories = [...this.cachedAccessories.values()];
-        this.log.info('Remove cached accessories:', removedAccessories.map((accessory) => accessory.displayName));
-        this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, removedAccessories);
-        this.cachedAccessories.clear();
-      }
-
-      const discoveredAccessories = newAccessories.concat(updatedAccessories);
-
-      discoveredAccessories.forEach((accessory) => {
-        switch (accessory.category) {
-        case Categories.LIGHTBULB:
-          new HTLightAccessory(accessory, this.log, this.api, this.webservice!);
-          break;
-        case Categories.AIR_PURIFIER:
-          new HTFanAccessory(accessory, this.log, this.api, this.webservice!);
-          break;
-        case Categories.AIR_CONDITIONER:
-        case Categories.AIR_HEATER:
-        case Categories.OUTLET:
-        case Categories.SECURITY_SYSTEM:
-        case Categories.SWITCH:
-          break;
+        try {
+          this.attach(accessory);
+          if (!this.cachedAccessories.has(uuid)) {
+            this.cachedAccessories.set(uuid, accessory);
+            added.push(accessory);
+          }
+        } catch {
+          this.log.warn('Could not initialize device: %s', accessory.displayName);
         }
-      });
+      }
+      if (added.length) {
+        this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, added);
+      }
+      if (updated.length) {
+        this.api.updatePlatformAccessories(updated);
+      }
+      // A single incomplete list must not delete HomeKit rooms/automations. Retain absent cached devices.
+      await this.refresh();
+    } catch (error) {
+      this.log.warn('Device discovery failed; will retry: %s', error instanceof Error ? error.message : 'unknown error');
+    }
+  }
 
-    } catch (e) {
-      this.log.error('Failed to discover devices', e);
-      throw new this.api.hap.HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+  private async tick() {
+    if (this.stopped || this.refreshing) {
+      return;
+    }
+    this.refreshing = true;
+    try {
+      // Rediscovery also recovers cached controllers and finds newly added devices after an outage.
+      await this.discoverDevices();
+    } finally {
+      this.refreshing = false;
+    }
+  }
+
+  private async refresh() {
+    if (this.stopped || !this.store) {
+      return;
+    }
+    const types = new Set<HTDeviceType>();
+    for (const accessory of this.cachedAccessories.values()) {
+      if (this.controllers.has(accessory.UUID)) {
+        types.add(accessory.context.device.deviceType);
+      }
+    }
+    for (const type of types) {
+      this.store.invalidate(type);
+      const controllers = [...this.cachedAccessories.values()]
+        .filter((accessory) => accessory.context.device.deviceType === type)
+        .map((accessory) => this.controllers.get(accessory.UUID)).filter((controller) => controller !== undefined);
+      await Promise.all(controllers.map((controller) => controller.refresh()));
+      if (this.stopped) {
+        return;
+      }
     }
   }
 }

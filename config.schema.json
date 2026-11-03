@@ -9,6 +9,13 @@
     "required": ["username", "password"],
     "additionalProperties": false,
     "properties": {
+      "pollInterval": {
+        "title": "State refresh interval (seconds)",
+        "type": "integer",
+        "default": 30,
+        "minimum": 15,
+        "description": "Refresh device states in batches. Minimum 15 seconds."
+      },
       "username": {
         "title": "Username",
         "type": "string",
