@@ -1,7 +1,7 @@
 {
   "name": "@yylee/homebridge-hthomeservice",
   "displayName": "Hyundai HT Home Service",
-  "version": "0.2.8",
+  "version": "0.3.0",
   "description": "Homebridge plugin using Hyundai HT HomeService web interface",
   "keywords": [
     "homebridge-plugin",
